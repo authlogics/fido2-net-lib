@@ -179,6 +179,7 @@ public sealed class CredentialPublicKey
                 coordinateSize = 32;
                 break;
             case (COSE.Algorithm.ES256, COSE.EllipticCurve.P256):
+            case (COSE.Algorithm.ECDHES_HKDF256, COSE.EllipticCurve.P256):
                 curve = ECCurve.NamedCurves.nistP256;
                 coordinateSize = 32;
                 break;
