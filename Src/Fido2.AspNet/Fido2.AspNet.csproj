@@ -4,6 +4,10 @@
     <TargetFrameworks>$(SupportedTargetFrameworks)</TargetFrameworks>
     <RootNamespace>Fido2NetLib</RootNamespace>
     <IsPackable>true</IsPackable>
+    <PackageId>$(AssemblyName).Intercede</PackageId>
+    <Authors>$(AssemblyName), Intercede</Authors>
+    <PackageProjectUrl>https://github.com/authlogics/fido2-net-lib</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/authlogics/fido2-net-lib</RepositoryUrl>
   </PropertyGroup>
 
   <ItemGroup>
