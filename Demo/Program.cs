@@ -32,7 +32,8 @@ builder.Services.AddSession(options =>
     options.Cookie.SameSite = SameSiteMode.Unspecified;
 });
 
-builder.Services.AddFido2(options =>
+
+var fidoBuilder = builder.Services.AddFido2(options =>
 {
     options.RPID = builder.Configuration["fido2:serverDomain"];
     options.RPName = "FIDO2 Test";
@@ -46,6 +47,13 @@ builder.Services.AddFido2(options =>
 })
 .AddFidoMetadataRepository()
 .AddCachedMetadataService();
+
+var localMetadataDir = builder.Configuration["fido2:localMetadataDirPath"];
+if (!string.IsNullOrEmpty(localMetadataDir))
+{
+    var fullPath = Path.IsPathRooted(localMetadataDir) ? localMetadataDir : Path.Combine(builder.Environment.ContentRootPath, localMetadataDir);
+    fidoBuilder.AddFileSystemMetadataRepository(fullPath);
+}
 
 var app = builder.Build();
 
