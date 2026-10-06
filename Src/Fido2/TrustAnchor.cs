@@ -3,6 +3,7 @@ using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 
 using Fido2NetLib.Exceptions;
+using Fido2NetLib.Objects;
 
 namespace Fido2NetLib;
 
@@ -27,6 +28,19 @@ public static class TrustAnchor
 
     public static void Verify(MetadataBLOBPayloadEntry? metadataEntry, X509Certificate2[] trustPath, FidoValidationMode validationMode = FidoValidationMode.Default)
     {
+        Verify(metadataEntry, trustPath, attestationType: null, validationMode);
+    }
+
+    /// <summary>
+    /// Checks the attestation trust path, and the kind of attestation that produced it, against the
+    /// authenticator model's metadata statement. Nothing is checked when there is no metadata for the model.
+    /// </summary>
+    /// <param name="metadataEntry">The model's metadata, or <see langword="null"/> when it has none.</param>
+    /// <param name="trustPath">The trust path the attestation statement's verification procedure returned, or <see langword="null"/> for self or no attestation.</param>
+    /// <param name="attestationType">The attestation type that procedure established, or <see langword="null"/> to check the trust path alone.</param>
+    /// <param name="validationMode">How strictly to validate.</param>
+    public static void Verify(MetadataBLOBPayloadEntry? metadataEntry, X509Certificate2[]? trustPath, AttestationType? attestationType, FidoValidationMode validationMode = FidoValidationMode.Default)
+    {
         //Clear status values
         LastMetadataAaGuid = "";
         LastValidationStatus = "";
@@ -35,8 +49,26 @@ public static class TrustAnchor
         LastIsAttestationBasicFull = false;
         LastIsAttestationPrivacyCA = false;
 
-        if (trustPath != null && metadataEntry?.MetadataStatement?.AttestationTypes is not null)
+        if (metadataEntry?.MetadataStatement?.AttestationTypes is null)
+            return;
+
+        static bool ContainsAttestationType(MetadataBLOBPayloadEntry entry, MetadataAttestationType type)
         {
+            return entry.MetadataStatement.AttestationTypes.Contains(type.ToEnumMemberValue());
+        }
+
+        // Self attestation is signed with the credential key itself, so it proves nothing about which
+        // authenticator made the credential, and the AAGUID it carries is whatever the client chose to send.
+        // A model whose metadata does not declare basic_surrogate never produces it; the claim to be that
+        // model is therefore false, and the registration is refused rather than recorded under its AAGUID.
+        if (AttestationType.Self.Equals(attestationType) && !ContainsAttestationType(metadataEntry, MetadataAttestationType.ATTESTATION_BASIC_SURROGATE))
+        {
+            throw new Fido2VerificationException(Fido2ErrorCode.InvalidAttestation, Fido2ErrorMessages.SelfAttestationNotDeclaredInMetadata);
+        }
+
+        if (trustPath != null)
+        {
+
             LastMetadataAaGuid = metadataEntry.AaGuid.ToString() ?? "";
             LastTrustPath = trustPath.Select(c => c.ExportCertificatePem()).ToArray();
 
@@ -55,14 +87,14 @@ public static class TrustAnchor
 
                 for (int i = 0; i < attestationRootCertificates.Length; i++)
                 {
-                    attestationRootCertificates[i] = new X509Certificate2(Convert.FromBase64String(certStrings[i]));
+                    attestationRootCertificates[i] = X509CertificateHelper.CreateFromRawData(Convert.FromBase64String(certStrings[i]));
                 }
 
                 LastAttestationRootCertificates = attestationRootCertificates.Select(c => c.ExportCertificatePem()).ToArray();
 
                 if (trustPath.Length > 1 && attestationRootCertificates.Any(c => string.Equals(c.Thumbprint, trustPath[^1].Thumbprint, StringComparison.Ordinal)))
                 {
-                    throw new Fido2VerificationException(Fido2ErrorMessages.InvalidCertificateChain);
+                    throw new Fido2VerificationException(Fido2ErrorCode.InvalidCertificateChain, Fido2ErrorMessages.InvalidCertificateChain);
                 }
 
                 var validation = CryptoUtils.ValidateTrustChain(trustPath, attestationRootCertificates, validationMode);
@@ -70,7 +102,7 @@ public static class TrustAnchor
 
                 if (!validation.Result)
                 {
-                    throw new Fido2VerificationException(Fido2ErrorMessages.InvalidCertificateChainFull);
+                    throw new Fido2VerificationException(Fido2ErrorCode.InvalidCertificateChain, Fido2ErrorMessages.InvalidCertificateChainFull);
                 }
             }
 
@@ -84,8 +116,7 @@ public static class TrustAnchor
 
                 if (!string.Equals(trustPath0.Subject, trustPath0.Issuer, StringComparison.Ordinal))
                 {
-                    // TODO: Improve this error message
-                    throw new Fido2VerificationException("Attestation with full attestation from authenticator that does not support full attestation");
+                    throw new Fido2VerificationException(Fido2ErrorCode.InvalidAttestation, Fido2ErrorMessages.FullAttestationNotDeclaredInMetadata);
                 }
             }
 

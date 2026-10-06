@@ -25,6 +25,10 @@ internal sealed class Packed : AttestationVerifier
         {
             int equalIndex = line.IndexOf('=');
 
+            // an empty subject decodes to a single empty line, which is not an attribute
+            if (equalIndex < 0)
+                continue;
+
             var lhs = line.Slice(0, equalIndex).ToString();
             var rhs = line.Slice(equalIndex + 1).ToString();
 
@@ -62,7 +66,7 @@ internal sealed class Packed : AttestationVerifier
             {
                 if (x5cArray[i] is CborByteString { Length: > 0 } x5cObject)
                 {
-                    var x5cCert = new X509Certificate2(x5cObject.Value);
+                    var x5cCert = X509CertificateHelper.CreateFromRawData(x5cObject.Value);
 
                     // X509Certificate2.NotBefore/.NotAfter return LOCAL DateTimes, so
                     // it's correct to compare using DateTime.Now.

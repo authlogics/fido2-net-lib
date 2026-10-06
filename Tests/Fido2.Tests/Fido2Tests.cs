@@ -1,4 +1,5 @@
-﻿using System.Security.Cryptography;
+﻿using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -109,6 +110,13 @@ public class Fido2Tests
         protected X509BasicConstraintsExtension notCAExt = new(false, false, 0, false);
         public X509Extension idFidoGenCeAaGuidExt;
 
+        // When set, injected into the Fido2Configuration so an apple-format test can chain-verify against its
+        // own root instead of Apple's real WebAuthn root.
+        public X509Certificate2 AppleWebAuthnRootOverride;
+
+        // Likewise for android-safetynet against Google's real root.
+        public X509Certificate2 AndroidSafetyNetRootOverride;
+
         public byte[] _rpIdHash => SHA256.HashData(Encoding.UTF8.GetBytes(rp));
 
         public byte[] _clientDataJson
@@ -162,15 +170,24 @@ public class Fido2Tests
             idFidoGenCeAaGuidExt = new X509Extension(oidIdFidoGenCeAaGuid, _asnEncodedAaguid, false);
         }
 
-        public async Task<RegisteredPublicKeyCredential> MakeAttestationResponseAsync()
+        public Task<RegisteredPublicKeyCredential> MakeAttestationResponseAsync()
+        {
+            return MakeAttestationResponseAsync(metadataService: null);
+        }
+
+        /// <summary>
+        /// Runs the registration ceremony over <see cref="_attestationObject"/>, consulting <paramref name="metadataService"/>
+        /// for the authenticator's metadata when one is given.
+        /// </summary>
+        public async Task<RegisteredPublicKeyCredential> MakeAttestationResponseAsync(IMetadataService metadataService)
         {
             _attestationObject.Set("authData", new CborByteString(_authData.ToByteArray()));
 
             var attestationResponse = new AuthenticatorAttestationRawResponse
             {
                 Type = PublicKeyCredentialType.PublicKey,
-                Id = "8dA",
-                RawId = [0xf1, 0xd0],
+                Id = Base64Url.EncodeToString(_credentialID),
+                RawId = _credentialID,
                 Response = new AuthenticatorAttestationRawResponse.AttestationResponse
                 {
                     AttestationObject = _attestationObject.Encode(),
@@ -234,10 +251,12 @@ public class Fido2Tests
 
             var lib = new Fido2(new Fido2Configuration
             {
-                ServerDomain = rp,
-                ServerName = rp,
+                RPID = rp,
+                RPName = rp,
                 Origins = new HashSet<string> { rp },
-            });
+                AppleWebAuthnRootCertificate = AppleWebAuthnRootOverride,
+                AndroidSafetyNetRootCertificate = AndroidSafetyNetRootOverride,
+            }, metadataService);
 
             var credentialMakeResult = await lib.MakeNewCredentialAsync(new MakeNewCredentialParams
             {
@@ -418,6 +437,66 @@ public class Fido2Tests
     }
 
     [Fact]
+    public void AuthenticatorSelection_ResidentKeyPreferred_SurvivesJsonRoundTrip()
+    {
+        // Arrange: Create AuthenticatorSelection with ResidentKey = Preferred
+        var original = new AuthenticatorSelection
+        {
+            ResidentKey = ResidentKeyRequirement.Preferred,
+            UserVerification = UserVerificationRequirement.Preferred
+        };
+
+        // Act: Serialize to JSON and deserialize back
+        var json = JsonSerializer.Serialize(original);
+        var deserialized = JsonSerializer.Deserialize<AuthenticatorSelection>(json);
+
+        // Assert: ResidentKey should still be Preferred after round-trip
+        Assert.Equal(ResidentKeyRequirement.Preferred, deserialized.ResidentKey);
+    }
+
+    [Fact]
+    public void AuthenticatorSelection_RequireResidentKeyTrue_SetsResidentKeyToRequired()
+    {
+        // Arrange & Act: Create AuthenticatorSelection with RequireResidentKey = true
+#pragma warning disable CS0618 // RequireResidentKey is obsolete
+        var selection = new AuthenticatorSelection
+        {
+            RequireResidentKey = true
+        };
+
+        // Assert: ResidentKey should be Required when RequireResidentKey is true
+        Assert.Equal(ResidentKeyRequirement.Required, selection.ResidentKey);
+        Assert.True(selection.RequireResidentKey);
+#pragma warning restore CS0618
+    }
+
+    [Fact]
+    public void CredentialCreateOptions_ResidentKeyPreferred_SurvivesJsonRoundTrip()
+    {
+        // Arrange: This JSON has residentKey: "preferred" which should be preserved
+        const string json = """
+            {
+                "rp": { "id": "some.rp.id", "name": "Some name" },
+                "user": { "name": "someuserid", "id": "NjVmZGNiOTJiZjQyZjZmZDE0YzViODVk", "displayName": "The User 1234" },
+                "challenge": "kauVQPwQtf4BlhOFObDfTQ",
+                "pubKeyCredParams": [ { "type": "public-key", "alg": -7 }, { "type": "public-key", "alg": -257 } ],
+                "timeout": 60000,
+                "attestation": "none",
+                "attestationFormats": [],
+                "authenticatorSelection": { "residentKey": "preferred", "requireResidentKey": false, "userVerification": "preferred" },
+                "hints": [],
+                "excludeCredentials": []
+            }
+            """;
+
+        // Act: Deserialize the JSON
+        var options = CredentialCreateOptions.FromJson(json);
+
+        // Assert: ResidentKey should be Preferred, not Discouraged
+        Assert.Equal(ResidentKeyRequirement.Preferred, options.AuthenticatorSelection.ResidentKey);
+    }
+
+    [Fact]
     public async Task TestFido2AssertionAsync()
     {
         //var existingKey = "45-43-53-31-20-00-00-00-0E-B4-F3-73-C2-AC-7D-F7-7E-7D-17-D3-A3-A2-CC-AB-E5-C6-B1-42-ED-10-AC-7C-15-72-39-8D-75-C6-5B-B9-76-09-33-A0-30-F2-44-51-C8-31-AF-72-9B-4F-7B-AB-4F-85-2D-7D-1F-E0-B5-BD-A3-3D-0E-D6-18-04-CD-98";
@@ -507,30 +586,62 @@ public class Fido2Tests
         var input = new MetadataBLOBPayloadEntry()
         {
             AaGuid = Guid.NewGuid(),
-            MetadataStatement = new MetadataStatement(),
+            MetadataStatement = new MetadataStatement
+            {
+                Description = "Test entry",
+                AuthenticatorVersion = 1,
+                Schema = 3,
+                Upv = [new UafVersion(1, 0)],
+                ProtocolFamily = "foo",
+                AttestationTypes = ["bar"],
+                AuthenticationAlgorithms = ["alg0", "alg1"],
+                PublicKeyAlgAndEncodings = ["example0", "example1"],
+                TcDisplay = ["transaction", "confirmation"],
+                KeyProtection = ["protector"],
+                MatcherProtection = ["stuff", "things"],
+                UserVerificationDetails = Array.Empty<VerificationMethodDescriptor[]>(),
+                AttestationRootCertificates = ["..."]
+            },
             StatusReports = Array.Empty<StatusReport>(),
             TimeOfLastStatusChange = DateTime.UtcNow.ToString("o")
         };
 
         input.MetadataStatement.AaGuid = Guid.NewGuid();
-        input.MetadataStatement.Description = "Test entry";
-        input.MetadataStatement.AuthenticatorVersion = 1;
-        input.MetadataStatement.Upv = new[] { new UafVersion(1, 0) };
-        input.MetadataStatement.ProtocolFamily = "foo";
-        input.MetadataStatement.AttestationTypes = ["bar"];
-        input.MetadataStatement.AuthenticationAlgorithms = ["alg0", "alg1"];
-        input.MetadataStatement.PublicKeyAlgAndEncodings = ["example0", "example1"];
-        input.MetadataStatement.TcDisplay = ["transaction", "confirmation"];
-        input.MetadataStatement.KeyProtection = ["protector"];
-        input.MetadataStatement.MatcherProtection = ["stuff", "things"];
-        input.MetadataStatement.UserVerificationDetails = Array.Empty<VerificationMethodDescriptor[]>();
-        input.MetadataStatement.AttestationRootCertificates = ["..."];
+        input.MetadataStatement.FriendlyNames = new Dictionary<string, string>();
+        input.MetadataStatement.AlternativeDescriptions = new Dictionary<string, string>();
+        input.MetadataStatement.IsKeyRestricted = true;
+        input.MetadataStatement.IsFreshUserVerificationRequired = false;
+        input.MetadataStatement.CryptoStrength = 128;
+        input.MetadataStatement.AttachmentHint = Array.Empty<string>();
+        input.MetadataStatement.TcDisplayContentType = "text/plain";
+        input.MetadataStatement.TcDisplayPNGCharacteristics = Array.Empty<DisplayPNGCharacteristicsDescriptor>();
+        input.MetadataStatement.Icon = null;
+        input.MetadataStatement.SupportedExtensions = Array.Empty<ExtensionDescriptor>();
+        // Fields introduced in FIDO Metadata Statement v3.1.1
+        input.MetadataStatement.IconDark = "data:image/png;base64,aWNvbkRhcms=";
+        input.MetadataStatement.ProviderLogoLight = "data:image/png;base64,bGlnaHQ=";
+        input.MetadataStatement.ProviderLogoDark = "data:image/png;base64,ZGFyaw==";
+        input.MetadataStatement.MultiDeviceCredentialSupport = "supported";
+        input.MetadataStatement.CxConfigURL = "https://example.com/cx-config.json";
 
         var json = JsonSerializer.Serialize(input);
 
         var output = JsonSerializer.Deserialize<MetadataBLOBPayloadEntry>(json);
 
         Assert.Equal(input.AaGuid, output.AaGuid);
+
+        Assert.Equal(input.MetadataStatement.IconDark, output.MetadataStatement.IconDark);
+        Assert.Equal(input.MetadataStatement.ProviderLogoLight, output.MetadataStatement.ProviderLogoLight);
+        Assert.Equal(input.MetadataStatement.ProviderLogoDark, output.MetadataStatement.ProviderLogoDark);
+        Assert.Equal(input.MetadataStatement.MultiDeviceCredentialSupport, output.MetadataStatement.MultiDeviceCredentialSupport);
+        Assert.Equal(input.MetadataStatement.CxConfigURL, output.MetadataStatement.CxConfigURL);
+
+        // The v3.1.1 names must appear verbatim on the wire.
+        Assert.Contains("\"iconDark\"", json);
+        Assert.Contains("\"providerLogoLight\"", json);
+        Assert.Contains("\"providerLogoDark\"", json);
+        Assert.Contains("\"multiDeviceCredentialSupport\"", json);
+        Assert.Contains("\"cxConfigURL\"", json);
     }
 
     [Fact]
@@ -555,9 +666,6 @@ public class Fido2Tests
     [Fact]
     public async Task TestPackedttestationAsyncFailTrustAnchorOnRootCertInTrustPath()
     {
-        if (!OperatingSystem.IsWindows())
-            return;
-
         var targetGuid = new Guid("42383245-4437-3343-3846-423445354132");
         var metadataService = CreateMetadataService("./metadata");
         metadataService.ChangeEntryGuid(new Guid("00000000-0000-0000-0000-000000000004"), targetGuid);
@@ -566,10 +674,12 @@ public class Fido2Tests
         var o = AuthenticatorAttestationResponse.Parse(jsonPost);
         CborArray X5c = o.AttestationObject.AttStmt["x5c"] as CborArray;
         var entry = await metadataService.GetEntryAsync(targetGuid);
+        // x5c carries DER; the text form only ever passed because Windows' certificate loader sniffs base64
         foreach (var attRootCert in entry.MetadataStatement.AttestationRootCertificates)
-            X5c.Add(Encoding.UTF8.GetBytes(attRootCert));
+            X5c.Add(Convert.FromBase64String(attRootCert));
 
-        await Assert.ThrowsAsync<Fido2VerificationException>(() => o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), metadataService, null, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), metadataService, null, CancellationToken.None));
+        Assert.Equal("Invalid certificate chain", ex.Message);
     }
 
     [Fact]
@@ -628,13 +738,27 @@ public class Fido2Tests
         await o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), _metadataService, null, CancellationToken.None);
     }
 
+    /// <summary>
+    /// Stands in for the FIDO conformance tools' metadata service: the TPM fixtures below were captured from the
+    /// tools' simulated TPM, whose manufacturer (id:FFFFF1D0) is only accepted on a conformance run, and the tools'
+    /// metadata has an entry for every authenticator they simulate.
+    /// </summary>
+    private static IMetadataService ConformanceRunMetadataService()
+    {
+        var service = new Mock<IMetadataService>(MockBehavior.Strict);
+        service.Setup(m => m.ConformanceTesting()).Returns(true);
+        service.Setup(m => m.GetEntryAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid aaguid, CancellationToken _) => new MetadataBLOBPayloadEntry { AaGuid = aaguid, StatusReports = [] });
+        return service.Object;
+    }
+
     [Fact]
     public async Task TestTPMSHA256AttestationAsync()
     {
         var jsonPost = JsonSerializer.Deserialize<AuthenticatorAttestationRawResponse>(await File.ReadAllTextAsync("./attestationTPMSHA256Response.json"));
         var options = JsonSerializer.Deserialize<CredentialCreateOptions>(await File.ReadAllTextAsync("./attestationTPMSHA256Options.json"));
         var o = AuthenticatorAttestationResponse.Parse(jsonPost);
-        await o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), _metadataService, null, CancellationToken.None);
+        await o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), ConformanceRunMetadataService(), null, CancellationToken.None);
     }
 
     [Fact]
@@ -643,7 +767,18 @@ public class Fido2Tests
         var jsonPost = JsonSerializer.Deserialize<AuthenticatorAttestationRawResponse>(await File.ReadAllTextAsync("./attestationTPMSHA1Response.json"));
         var options = JsonSerializer.Deserialize<CredentialCreateOptions>(await File.ReadAllTextAsync("./attestationTPMSHA1Options.json"));
         var o = AuthenticatorAttestationResponse.Parse(jsonPost);
-        await o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), _metadataService, null, CancellationToken.None);
+        await o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), ConformanceRunMetadataService(), null, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task TestTPMConformanceToolCaptureIsRefusedOutsideAConformanceRun()
+    {
+        // the same capture, verified as a production registration: id:FFFFF1D0 is not a TCG-registered vendor
+        var jsonPost = JsonSerializer.Deserialize<AuthenticatorAttestationRawResponse>(await File.ReadAllTextAsync("./attestationTPMSHA256Response.json"));
+        var options = JsonSerializer.Deserialize<CredentialCreateOptions>(await File.ReadAllTextAsync("./attestationTPMSHA256Options.json"));
+        var o = AuthenticatorAttestationResponse.Parse(jsonPost);
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => o.VerifyAsync(options, _config, (x, cancellationToken) => Task.FromResult(true), null, null, CancellationToken.None));
+        Assert.Equal("Invalid TPM manufacturer found parsing TPM attestation", ex.Message);
     }
 
     [Fact]
@@ -680,10 +815,6 @@ public class Fido2Tests
     [Fact]
     public async Task TestInvalidU2FAttestationAsync()
     {
-        // TODO: Figure out why this test fails on macOS and Linux
-        if (!OperatingSystem.IsWindows())
-            return;
-
         var jsonPost = JsonSerializer.Deserialize<AuthenticatorAttestationRawResponse>(await File.ReadAllTextAsync("./attestationResultsATKey.json"));
         var options = JsonSerializer.Deserialize<CredentialCreateOptions>(await File.ReadAllTextAsync("./attestationOptionsATKey.json"));
         var o = AuthenticatorAttestationResponse.Parse(jsonPost);
@@ -973,8 +1104,8 @@ public class Fido2Tests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
         var existingCredentials = new List<PublicKeyCredentialDescriptor>();

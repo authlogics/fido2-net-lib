@@ -29,23 +29,18 @@ builder.Services.AddSession(options =>
 
 builder.Services.AddFido2(options =>
 {
-    options.ServerDomain = builder.Configuration["fido2:serverDomain"];
-    options.ServerName = "FIDO2 Test";
+    options.RPID = builder.Configuration["fido2:serverDomain"];
+    options.RPName = "FIDO2 Test";
     options.Origins = builder.Configuration.GetSection("fido2:origins").Get<HashSet<string>>();
-    
+
     // Other options available:
     options.TimestampDriftTolerance = builder.Configuration.GetValue<int>("fido2:timestampDriftTolerance");
     options.MDSCacheDirPath = builder.Configuration["fido2:MDSCacheDirPath"];
     options.BackupEligibleCredentialPolicy = builder.Configuration.GetValue<Fido2Configuration.CredentialBackupPolicy>("fido2:backupEligibleCredentialPolicy");
     options.BackedUpCredentialPolicy = builder.Configuration.GetValue<Fido2Configuration.CredentialBackupPolicy>("fido2:backedUpCredentialPolicy");
 })
-.AddCachedMetadataService(config =>
-{
-    config.AddFidoMetadataRepository(httpClientBuilder =>
-    {
-        //TODO: any specific config you want for accessing the MDS
-    });
-});
+.AddFidoMetadataRepository()
+.AddCachedMetadataService();
 
 var app = builder.Build();
 
@@ -63,8 +58,28 @@ else
 // Enforce HTTPS redirection for all requests
 app.UseHttpsRedirection();
 
+// Optional: record conformance-endpoint traffic and the reason for every rejection (see ConformanceTrafficLog.cs)
+if (builder.Configuration["conformance:trafficLog"] is { Length: > 0 } trafficLogPath)
+{
+    app.UseMiddleware<ConformanceTrafficLogMiddleware>(trafficLogPath);
+}
+
 app.UseSession();
+
+// Serve the .well-known/webauthn file for WebAuthn related origins
+// Can be overridden via WEBAUTHN_WELL_KNOWN environment variable (JSON string)
+app.MapGet("/.well-known/webauthn", (IWebHostEnvironment env, IConfiguration config) =>
+{
+    var envContent = config["WEBAUTHN_WELL_KNOWN"];
+    if (!string.IsNullOrEmpty(envContent))
+    {
+        return Results.Content(envContent, "application/json");
+    }
+    return Results.File(Path.Combine(env.WebRootPath, ".well-known", "webauthn"), "application/json");
+});
+
 app.UseStaticFiles();
+
 app.UseRouting();
 
 app.MapFallbackToPage("/", "/overview");

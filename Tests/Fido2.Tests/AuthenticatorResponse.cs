@@ -75,8 +75,8 @@ public class AuthenticatorResponseTests
         var rawResponse = new AuthenticatorAttestationRawResponse
         {
             Type = PublicKeyCredentialType.PublicKey,
-            Id = "8dA",
-            RawId = [0xf1, 0xd0],
+            Id = Base64Url.EncodeToString(acd.CredentialId),
+            RawId = acd.CredentialId,
             Response = new AuthenticatorAttestationRawResponse.AttestationResponse
             {
                 AttestationObject = new CborMap {
@@ -119,8 +119,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration()
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { expectedOrigin },
         });
 
@@ -181,8 +181,8 @@ public class AuthenticatorResponseTests
         var rawResponse = new AuthenticatorAttestationRawResponse
         {
             Type = PublicKeyCredentialType.PublicKey,
-            Id = "8dA",
-            RawId = [0xf1, 0xd0],
+            Id = Base64Url.EncodeToString(acd.CredentialId),
+            RawId = acd.CredentialId,
             Response = new AuthenticatorAttestationRawResponse.AttestationResponse
             {
                 AttestationObject = new CborMap {
@@ -225,8 +225,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { expectedOrigin },
         });
 
@@ -237,6 +237,108 @@ public class AuthenticatorResponseTests
             IsCredentialIdUniqueToUserCallback = callback
         }));
         Assert.StartsWith("Fully qualified origin", ex.Message);
+        Assert.Equal(Fido2ErrorCode.InvalidAuthenticatorResponseOrigin, ex.Code);
+    }
+
+    // C.origin is attacker-controlled: a client data JSON without one, or with one the URI parser cannot read,
+    // must fail verification rather than escape as ArgumentNullException or UriFormatException.
+    [Theory]
+    [InlineData("{\"type\":\"webauthn.create\",\"challenge\":\"AQID\"}", Fido2ErrorCode.MissingAuthenticatorResponseOrigin)]
+    [InlineData("{\"type\":\"webauthn.create\",\"challenge\":\"AQID\",\"origin\":null}", Fido2ErrorCode.MissingAuthenticatorResponseOrigin)]
+    [InlineData("{\"type\":\"webauthn.create\",\"challenge\":\"AQID\",\"origin\":\"\"}", Fido2ErrorCode.MissingAuthenticatorResponseOrigin)]
+    [InlineData("{\"type\":\"webauthn.create\",\"challenge\":\"AQID\",\"origin\":\"not a url\"}", Fido2ErrorCode.InvalidAuthenticatorResponseOrigin)]
+    [InlineData("{\"type\":\"webauthn.create\",\"challenge\":\"AQID\",\"origin\":\"https://\"}", Fido2ErrorCode.InvalidAuthenticatorResponseOrigin)]
+    public async Task TestAuthenticatorOriginMissingOrMalformed(string clientDataJson, Fido2ErrorCode expectedCode)
+    {
+        const string rp = "https://www.passwordless.dev";
+        var acd = AttestedCredentialData.Parse(Convert.FromHexString("000000000000000000000000000000000040FE6A3263BE37D101B12E57CA966C002293E419C8CD0106230BC692E8CC771221F1DB115D410F826BDB98AC642EB1AEB5A803D1DBC147EF371CFDB1CEB048CB2CA5010203262001215820A6D109385AC78E5BF03D1C2E0874BE6DBBA40B4F2A5F2F1182456565534F672822582043E1082AF3135B40609379AC474258AAB397B8861DE441B44E83085D1C6BE0D0"));
+        var authData = new AuthenticatorData(SHA256.HashData(Encoding.UTF8.GetBytes(rp)), AuthenticatorFlags.UP | AuthenticatorFlags.AT, 0, acd).ToByteArray();
+
+        var rawResponse = new AuthenticatorAttestationRawResponse
+        {
+            Type = PublicKeyCredentialType.PublicKey,
+            Id = "8dA",
+            RawId = [0xf1, 0xd0],
+            Response = new AuthenticatorAttestationRawResponse.AttestationResponse
+            {
+                AttestationObject = new CborMap {
+                    { "fmt", "none" },
+                    { "attStmt", new CborMap() },
+                    { "authData", authData }
+                }.Encode(),
+                ClientDataJson = Encoding.UTF8.GetBytes(clientDataJson)
+            },
+        };
+
+        var originalOptions = new CredentialCreateOptions
+        {
+            Challenge = [0x01, 0x02, 0x03],
+            PubKeyCredParams = [new PubKeyCredParam(COSE.Algorithm.ES256)],
+            Rp = new PublicKeyCredentialRpEntity(rp, rp, ""),
+            User = new Fido2User { Name = "testuser", Id = "testuser"u8.ToArray(), DisplayName = "Test User" },
+        };
+
+        var lib = new Fido2(new Fido2Configuration { RPID = rp, RPName = rp, Origins = new HashSet<string> { rp } });
+
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => lib.MakeNewCredentialAsync(new MakeNewCredentialParams
+        {
+            AttestationResponse = rawResponse,
+            OriginalOptions = originalOptions,
+            IsCredentialIdUniqueToUserCallback = (args, cancellationToken) => Task.FromResult(true)
+        }));
+        Assert.Equal(expectedCode, ex.Code);
+    }
+
+    [Fact]
+    public async Task TestAuthenticatorOptionsWithoutAChallengeAreRefusedAsync()
+    {
+        // Options that have lost their challenge must not match a response that carries an empty one: that
+        // response would be tied to no ceremony at all.
+        const string rp = "https://www.passwordless.dev";
+        var acd = AttestedCredentialData.Parse(Convert.FromHexString("000000000000000000000000000000000040FE6A3263BE37D101B12E57CA966C002293E419C8CD0106230BC692E8CC771221F1DB115D410F826BDB98AC642EB1AEB5A803D1DBC147EF371CFDB1CEB048CB2CA5010203262001215820A6D109385AC78E5BF03D1C2E0874BE6DBBA40B4F2A5F2F1182456565534F672822582043E1082AF3135B40609379AC474258AAB397B8861DE441B44E83085D1C6BE0D0"));
+        var authData = new AuthenticatorData(SHA256.HashData(Encoding.UTF8.GetBytes(rp)), AuthenticatorFlags.UP | AuthenticatorFlags.AT, 0, acd).ToByteArray();
+
+        var clientDataJson = JsonSerializer.SerializeToUtf8Bytes(new MockClientData
+        {
+            Type = "webauthn.create",
+            Challenge = [],
+            Origin = rp,
+        });
+
+        var rawResponse = new AuthenticatorAttestationRawResponse
+        {
+            Type = PublicKeyCredentialType.PublicKey,
+            Id = "8dA",
+            RawId = [0xf1, 0xd0],
+            Response = new AuthenticatorAttestationRawResponse.AttestationResponse
+            {
+                AttestationObject = new CborMap {
+                    { "fmt", "none" },
+                    { "attStmt", new CborMap() },
+                    { "authData", authData }
+                }.Encode(),
+                ClientDataJson = clientDataJson
+            },
+        };
+
+        var originalOptions = new CredentialCreateOptions
+        {
+            Challenge = [],
+            PubKeyCredParams = [new PubKeyCredParam(COSE.Algorithm.ES256)],
+            Rp = new PublicKeyCredentialRpEntity(rp, rp, ""),
+            User = new Fido2User { Name = "testuser", Id = "testuser"u8.ToArray(), DisplayName = "Test User" },
+        };
+
+        var lib = new Fido2(new Fido2Configuration { RPID = rp, RPName = rp, Origins = new HashSet<string> { rp } });
+
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => lib.MakeNewCredentialAsync(new MakeNewCredentialParams
+        {
+            AttestationResponse = rawResponse,
+            OriginalOptions = originalOptions,
+            IsCredentialIdUniqueToUserCallback = (_, _) => Task.FromResult(true)
+        }));
+
+        Assert.Equal(Fido2ErrorCode.InvalidAuthenticatorResponseChallenge, ex.Code);
     }
 
     [Fact]
@@ -303,6 +405,33 @@ public class AuthenticatorResponseTests
         var ex = Assert.Throws<Fido2VerificationException>(() => AuthenticatorAttestationResponse.Parse(null));
 
         Assert.Equal("Expected rawResponse, got null", ex.Message);
+        Assert.Equal(Fido2ErrorCode.InvalidAttestationResponse, ex.Code);
+    }
+
+    [Fact]
+    public void TestAuthenticatorAssertionRawResponseNull()
+    {
+        var ex = Assert.Throws<Fido2VerificationException>(() => AuthenticatorAssertionResponse.Parse(null));
+
+        Assert.Equal("Expected rawResponse, got null", ex.Message);
+        Assert.Equal(Fido2ErrorCode.InvalidAssertionResponse, ex.Code);
+    }
+
+    [Fact]
+    public void TestAuthenticatorAssertionResponseNull()
+    {
+        var rawResponse = new AuthenticatorAssertionRawResponse
+        {
+            Type = PublicKeyCredentialType.PublicKey,
+            Id = "8dA",
+            RawId = [0xf1, 0xd0],
+            Response = null
+        };
+
+        var ex = Assert.Throws<Fido2VerificationException>(() => AuthenticatorAssertionResponse.Parse(rawResponse));
+
+        Assert.Equal("Expected rawResponse, got null", ex.Message);
+        Assert.Equal(Fido2ErrorCode.InvalidAssertionResponse, ex.Code);
     }
 
     [Fact]
@@ -318,6 +447,7 @@ public class AuthenticatorResponseTests
 
         var ex = Assert.Throws<Fido2VerificationException>(() => AuthenticatorAttestationResponse.Parse(rawResponse));
         Assert.Equal("Expected rawResponse, got null", ex.Message);
+        Assert.Equal(Fido2ErrorCode.InvalidAttestationResponse, ex.Code);
     }
 
     [Theory]
@@ -335,6 +465,7 @@ public class AuthenticatorResponseTests
         };
         var ex = Assert.Throws<Fido2VerificationException>(() => AuthenticatorAttestationResponse.Parse(rawResponse));
         Assert.Equal("Missing AttestationObject", ex.Message);
+        Assert.Equal(Fido2ErrorCode.MissingAttestationObject, ex.Code);
     }
 
     [Theory]
@@ -442,8 +573,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -517,8 +648,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -590,8 +721,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -670,8 +801,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -752,8 +883,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -834,8 +965,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
         });
@@ -915,8 +1046,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Disallowed,
         });
@@ -928,6 +1059,147 @@ public class AuthenticatorResponseTests
             IsCredentialIdUniqueToUserCallback = callback
         }));
         Assert.Equal(Fido2ErrorMessages.BackupEligibilityRequirementNotMet, ex.Message);
+    }
+
+    [Fact]
+    public async Task TestAuthenticatorAttestationResponseBackedUpPolicyRequired()
+    {
+        // BackedUpCredentialPolicy must be enforced at registration too: a credential can already be backed up
+        // (BS set) at creation, e.g. a synced passkey. Here the credential is not backed up but policy requires it.
+        var challenge = RandomNumberGenerator.GetBytes(128);
+        var rp = "https://www.passwordless.dev";
+        var authData = new AuthenticatorData(
+            SHA256.HashData(Encoding.UTF8.GetBytes(rp)),
+            AuthenticatorFlags.UP | AuthenticatorFlags.UV,
+            0,
+            null
+        ).ToByteArray();
+
+        var clientDataJson = JsonSerializer.SerializeToUtf8Bytes(new MockClientData
+        {
+            Type = "webauthn.create",
+            Challenge = challenge,
+            Origin = rp,
+        });
+
+        var rawResponse = new AuthenticatorAttestationRawResponse
+        {
+            Type = PublicKeyCredentialType.PublicKey,
+            Id = "8dA",
+            RawId = [0xf1, 0xd0],
+            Response = new AuthenticatorAttestationRawResponse.AttestationResponse
+            {
+                AttestationObject = new CborMap {
+                    { "fmt", "testing" },
+                    { "attStmt", new CborMap() },
+                    { "authData", authData }
+                }.Encode(),
+                ClientDataJson = clientDataJson
+            },
+        };
+
+        var originalOptions = new CredentialCreateOptions
+        {
+            Attestation = AttestationConveyancePreference.Direct,
+            Challenge = challenge,
+            PubKeyCredParams = [new PubKeyCredParam(COSE.Algorithm.ES256)],
+            Rp = new PublicKeyCredentialRpEntity(rp, rp, ""),
+            User = new Fido2User
+            {
+                Name = "testuser",
+                Id = "testuser"u8.ToArray(),
+                DisplayName = "Test User",
+            },
+            Timeout = 60000,
+        };
+
+        IsCredentialIdUniqueToUserAsyncDelegate callback = (args, cancellationToken) => Task.FromResult(true);
+
+        var lib = new Fido2(new Fido2Configuration
+        {
+            RPID = rp,
+            RPName = rp,
+            Origins = new HashSet<string> { rp },
+            BackedUpCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
+        });
+
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => lib.MakeNewCredentialAsync(new MakeNewCredentialParams
+        {
+            AttestationResponse = rawResponse,
+            OriginalOptions = originalOptions,
+            IsCredentialIdUniqueToUserCallback = callback
+        }));
+        Assert.Equal(Fido2ErrorMessages.BackupStateRequirementNotMet, ex.Message);
+    }
+
+    [Fact]
+    public async Task TestAuthenticatorAttestationResponseBackedUpPolicyDisallowed()
+    {
+        var challenge = RandomNumberGenerator.GetBytes(128);
+        var rp = "https://www.passwordless.dev";
+        // Backed up (BS) implies backup eligible (BE).
+        var authData = new AuthenticatorData(
+            SHA256.HashData(Encoding.UTF8.GetBytes(rp)),
+            AuthenticatorFlags.UP | AuthenticatorFlags.UV | AuthenticatorFlags.BE | AuthenticatorFlags.BS,
+            0,
+            null
+        ).ToByteArray();
+
+        var clientDataJson = JsonSerializer.SerializeToUtf8Bytes(new MockClientData
+        {
+            Type = "webauthn.create",
+            Challenge = challenge,
+            Origin = rp,
+        });
+
+        var rawResponse = new AuthenticatorAttestationRawResponse
+        {
+            Type = PublicKeyCredentialType.PublicKey,
+            Id = "8dA",
+            RawId = [0xf1, 0xd0],
+            Response = new AuthenticatorAttestationRawResponse.AttestationResponse
+            {
+                AttestationObject = new CborMap {
+                    { "fmt", "testing" },
+                    { "attStmt", new CborMap() },
+                    { "authData", authData }
+                }.Encode(),
+                ClientDataJson = clientDataJson
+            },
+        };
+
+        var originalOptions = new CredentialCreateOptions
+        {
+            Attestation = AttestationConveyancePreference.Direct,
+            Challenge = challenge,
+            PubKeyCredParams = [new PubKeyCredParam(COSE.Algorithm.ES256)],
+            Rp = new PublicKeyCredentialRpEntity(rp, rp, ""),
+            User = new Fido2User
+            {
+                Name = "testuser",
+                Id = "testuser"u8.ToArray(),
+                DisplayName = "Test User",
+            },
+            Timeout = 60000,
+        };
+
+        IsCredentialIdUniqueToUserAsyncDelegate callback = (args, cancellationToken) => Task.FromResult(true);
+
+        var lib = new Fido2(new Fido2Configuration
+        {
+            RPID = rp,
+            RPName = rp,
+            Origins = new HashSet<string> { rp },
+            BackedUpCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Disallowed,
+        });
+
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => lib.MakeNewCredentialAsync(new MakeNewCredentialParams
+        {
+            AttestationResponse = rawResponse,
+            OriginalOptions = originalOptions,
+            IsCredentialIdUniqueToUserCallback = callback
+        }));
+        Assert.Equal(Fido2ErrorMessages.BackupStateRequirementNotMet, ex.Message);
     }
 
     [Fact]
@@ -996,8 +1268,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1033,8 +1305,8 @@ public class AuthenticatorResponseTests
         var rawResponse = new AuthenticatorAttestationRawResponse
         {
             Type = PublicKeyCredentialType.PublicKey,
-            Id = "8dA",
-            RawId = [0xf1, 0xd0],
+            Id = Base64Url.EncodeToString(acd.CredentialId),
+            RawId = acd.CredentialId,
             Response = new AuthenticatorAttestationRawResponse.AttestationResponse
             {
                 AttestationObject = new CborMap {
@@ -1077,8 +1349,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1114,8 +1386,8 @@ public class AuthenticatorResponseTests
         var rawResponse = new AuthenticatorAttestationRawResponse
         {
             Type = PublicKeyCredentialType.PublicKey,
-            Id = "8dA",
-            RawId = [0xf1, 0xd0],
+            Id = Base64Url.EncodeToString(acd.CredentialId),
+            RawId = acd.CredentialId,
             Response = new AuthenticatorAttestationRawResponse.AttestationResponse
             {
                 AttestationObject = new CborMap {
@@ -1158,8 +1430,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1170,6 +1442,80 @@ public class AuthenticatorResponseTests
             IsCredentialIdUniqueToUserCallback = callback
         }));
         Assert.Equal("CredentialId is not unique to this user", ex.Message);
+    }
+
+    // credential.rawId is the credential ID (5.1), the same bytes as the credentialId in the attested credential
+    // data; a response that says otherwise is malformed, and must not be registered under either id.
+    [Theory]
+    [InlineData(new byte[] { 0xf1, 0xd0 })]
+    [InlineData(new byte[0])]
+    public async Task TestAuthenticatorAttestationResponseRawIdNotAttestedCredentialId(byte[] rawId)
+    {
+        var challenge = RandomNumberGenerator.GetBytes(128);
+        var rp = "https://www.passwordless.dev";
+        var acd = AttestedCredentialData.Parse(Convert.FromHexString("000000000000000000000000000000000040FE6A3263BE37D101B12E57CA966C002293E419C8CD0106230BC692E8CC771221F1DB115D410F826BDB98AC642EB1AEB5A803D1DBC147EF371CFDB1CEB048CB2CA5010203262001215820A6D109385AC78E5BF03D1C2E0874BE6DBBA40B4F2A5F2F1182456565534F672822582043E1082AF3135B40609379AC474258AAB397B8861DE441B44E83085D1C6BE0D0"));
+        var authData = new AuthenticatorData(
+            SHA256.HashData(Encoding.UTF8.GetBytes(rp)),
+            AuthenticatorFlags.AT | AuthenticatorFlags.UP,
+            0,
+            acd
+        ).ToByteArray();
+        var clientDataJson = JsonSerializer.SerializeToUtf8Bytes(new MockClientData
+        {
+            Type = "webauthn.create",
+            Challenge = challenge,
+            Origin = rp
+        });
+
+        var rawResponse = new AuthenticatorAttestationRawResponse
+        {
+            Type = PublicKeyCredentialType.PublicKey,
+            // Id must encode rawId (checked earlier than this test's own target check) even though rawId itself is
+            // wrong -- otherwise this would exercise the id-doesn't-match-rawId rejection instead. Except when
+            // rawId is empty: an empty Id would instead trip the still-earlier "Id is missing" check, short of the
+            // "RawId is missing" rejection this case targets, so Id keeps a real (mismatched) value there.
+            Id = rawId.Length is 0 ? Base64Url.EncodeToString(acd.CredentialId) : Base64Url.EncodeToString(rawId),
+            RawId = rawId,
+            Response = new AuthenticatorAttestationRawResponse.AttestationResponse
+            {
+                AttestationObject = new CborMap {
+                    { "fmt", "none" },
+                    { "attStmt", new CborMap() },
+                    { "authData", authData }
+                }.Encode(),
+                ClientDataJson = clientDataJson
+            },
+        };
+
+        var originalOptions = new CredentialCreateOptions
+        {
+            Challenge = challenge,
+            PubKeyCredParams = [new PubKeyCredParam(COSE.Algorithm.ES256)],
+            Rp = new PublicKeyCredentialRpEntity(rp, rp, ""),
+            User = new Fido2User
+            {
+                Name = "testuser",
+                Id = "testuser"u8.ToArray(),
+                DisplayName = "Test User",
+            },
+        };
+
+        var lib = new Fido2(new Fido2Configuration
+        {
+            RPID = rp,
+            RPName = rp,
+            Origins = new HashSet<string> { rp },
+        });
+
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => lib.MakeNewCredentialAsync(new MakeNewCredentialParams
+        {
+            AttestationResponse = rawResponse,
+            OriginalOptions = originalOptions,
+            IsCredentialIdUniqueToUserCallback = (args, cancellationToken) => Task.FromResult(true)
+        }));
+
+        Assert.Equal(Fido2ErrorCode.InvalidAttestationResponse, ex.Code);
+        Assert.Equal(rawId.Length is 0 ? Fido2ErrorMessages.AttestationResponseRawIdMissing : Fido2ErrorMessages.AttestationResponseRawIdMismatch, ex.Message);
     }
 
     [Fact]
@@ -1194,8 +1540,8 @@ public class AuthenticatorResponseTests
         var rawResponse = new AuthenticatorAttestationRawResponse
         {
             Type = PublicKeyCredentialType.PublicKey,
-            Id = "8dA",
-            RawId = [0xf1, 0xd0],
+            Id = Base64Url.EncodeToString(acd.CredentialId),
+            RawId = acd.CredentialId,
             Response = new AuthenticatorAttestationRawResponse.AttestationResponse
             {
                 AttestationObject = new CborMap {
@@ -1238,8 +1584,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1372,8 +1718,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1447,8 +1793,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1523,8 +1869,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1599,8 +1945,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1675,8 +2021,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1751,8 +2097,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1829,8 +2175,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1906,8 +2252,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -1983,8 +2329,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -2060,8 +2406,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -2136,8 +2482,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -2212,8 +2558,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackupEligibleCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Disallowed,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -2288,8 +2634,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackedUpCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Required,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -2364,8 +2710,8 @@ public class AuthenticatorResponseTests
         var lib = new Fido2(new Fido2Configuration
         {
             BackedUpCredentialPolicy = Fido2Configuration.CredentialBackupPolicy.Disallowed,
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -2440,8 +2786,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
@@ -2461,8 +2807,12 @@ public class AuthenticatorResponseTests
         Assert.Equal(Fido2ErrorMessages.MissingStoredPublicKey, ex.Message);
     }
 
-    [Fact]
-    public async Task TestAuthenticatorAssertionInvalidSignature()
+    [Theory]
+    [InlineData(new byte[] { 0x30, 0x00 }, true)]
+    [InlineData(new byte[] { 0x30, 0x00 }, false)]
+    [InlineData(new byte[] { 0xf1, 0xd0 }, true)]
+    [InlineData(new byte[] { 0xf1, 0xd0 }, false)]
+    public async Task TestAuthenticatorAssertionInvalidSignature(byte[] signature, bool useEdDsa)
     {
         var challenge = RandomNumberGenerator.GetBytes(128);
         var rp = "https://www.passwordless.dev";
@@ -2488,7 +2838,7 @@ public class AuthenticatorResponseTests
         var assertion = new AuthenticatorAssertionRawResponse.AssertionResponse()
         {
             AuthenticatorData = new AuthenticatorData(SHA256.HashData(Encoding.UTF8.GetBytes(rp)), AuthenticatorFlags.UP | AuthenticatorFlags.UV, 0, null, new Extensions(new byte[] { 0x42 })).ToByteArray(),
-            Signature = [0xf1, 0xd0],
+            Signature = signature,
             ClientDataJson = clientDataJson,
             UserHandle = [0xf1, 0xd0],
         };
@@ -2516,8 +2866,8 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp }
         });
 
@@ -2526,12 +2876,23 @@ public class AuthenticatorResponseTests
             return Task.FromResult(true);
         };
 
-        fido2_net_lib.Test.Fido2Tests.MakeEdDSA(out _, out var publicKey, out var privateKey);
+        byte[] publicKeyBytes;
+        if (useEdDsa)
+        {
+            fido2_net_lib.Test.Fido2Tests.MakeEdDSA(out _, out var publicKey, out _);
+            publicKeyBytes = fido2_net_lib.Test.Fido2Tests.MakeCredentialPublicKey(COSE.KeyType.OKP, COSE.Algorithm.EdDSA, COSE.EllipticCurve.Ed25519, publicKey).GetBytes();
+        }
+        else
+        {
+            using var ecdsa = fido2_net_lib.Test.Fido2Tests.MakeECDsa(COSE.Algorithm.ES256, COSE.EllipticCurve.P256);
+            publicKeyBytes = new CredentialPublicKey(ecdsa, COSE.Algorithm.ES256).GetBytes();
+        }
+
         var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => lib.MakeAssertionAsync(new MakeAssertionParams
         {
             AssertionResponse = assertionResponse,
             OriginalOptions = options,
-            StoredPublicKey = fido2_net_lib.Test.Fido2Tests.MakeCredentialPublicKey(COSE.KeyType.OKP, COSE.Algorithm.EdDSA, COSE.EllipticCurve.Ed25519, publicKey).GetBytes(),
+            StoredPublicKey = publicKeyBytes,
             StoredSignatureCounter = 0,
             IsUserHandleOwnerOfCredentialIdCallback = callback
         }));
@@ -2599,8 +2960,82 @@ public class AuthenticatorResponseTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
+            Origins = new HashSet<string> { rp },
+        });
+
+        IsUserHandleOwnerOfCredentialIdAsync callback = static (args, cancellationToken) =>
+        {
+            return Task.FromResult(true);
+        };
+
+        var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => lib.MakeAssertionAsync(new MakeAssertionParams
+        {
+            AssertionResponse = assertionResponse,
+            OriginalOptions = options,
+            StoredPublicKey = cpk.GetBytes(),
+            StoredSignatureCounter = 2,
+            IsUserHandleOwnerOfCredentialIdCallback = callback
+        }));
+        Assert.Equal(Fido2ErrorMessages.SignCountIsLessThanSignatureCounter, ex.Message);
+    }
+
+    [Fact]
+    public async Task TestAuthenticatorAssertionZeroSignCountWithNonZeroStoredCounterIsRejected()
+    {
+        // A credential that previously reported a non-zero counter (stored > 0) but now presents a zero counter
+        // is the cloned-authenticator signal (WebAuthn L3 7.2 step 21). The previous `authData.SignCount > 0`
+        // guard silently accepted it; the stored-counter-nonzero arm must now reject it.
+        var challenge = RandomNumberGenerator.GetBytes(128);
+        var rp = "https://www.passwordless.dev";
+
+        var authenticatorResponse = new AuthenticatorResponse(
+           type: "webauthn.get",
+           challenge: challenge,
+           origin: rp
+       );
+
+        byte[] clientDataJson = JsonSerializer.SerializeToUtf8Bytes(authenticatorResponse, FidoSerializerContext.Default.AuthenticatorResponse);
+
+        var options = new AssertionOptions
+        {
+            Challenge = challenge,
+            RpId = rp,
+            AllowCredentials = new[]
+            {
+                new PublicKeyCredentialDescriptor([0xf1, 0xd0])
+            }
+        };
+
+        // signCount == 0
+        var authData = new AuthenticatorData(SHA256.HashData(Encoding.UTF8.GetBytes(rp)), AuthenticatorFlags.UP | AuthenticatorFlags.UV, 0, null, new Extensions(new byte[] { 0x42 })).ToByteArray();
+
+        fido2_net_lib.Test.Fido2Tests.MakeEdDSA(out _, out var publicKey, out var expandedPrivateKey);
+        Key privateKey = Key.Import(SignatureAlgorithm.Ed25519, expandedPrivateKey, KeyBlobFormat.RawPrivateKey);
+        var cpk = fido2_net_lib.Test.Fido2Tests.MakeCredentialPublicKey(COSE.KeyType.OKP, COSE.Algorithm.EdDSA, COSE.EllipticCurve.Ed25519, publicKey);
+
+        var assertion = new AuthenticatorAssertionRawResponse.AssertionResponse
+        {
+            AuthenticatorData = authData,
+            Signature = SignatureAlgorithm.Ed25519.Sign(privateKey, [.. authData, .. SHA256.HashData(clientDataJson)]),
+            ClientDataJson = clientDataJson,
+            UserHandle = [0xf1, 0xd0],
+        };
+
+        var assertionResponse = new AuthenticatorAssertionRawResponse
+        {
+            Response = assertion,
+            Type = PublicKeyCredentialType.PublicKey,
+            Id = "8dA",
+            RawId = [0xf1, 0xd0],
+            ClientExtensionResults = new AuthenticationExtensionsClientOutputs(),
+        };
+
+        var lib = new Fido2(new Fido2Configuration
+        {
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
