@@ -127,9 +127,4 @@ public static class TrustAnchor
             // [ ] ATTESTATION_NONE "none"      | currently handled as self signed  w/ no test coverage
         }
     }
-
-    private static bool ContainsAttestationType(MetadataBLOBPayloadEntry entry, MetadataAttestationType type)
-    {
-        return entry.MetadataStatement.AttestationTypes.Contains(type.ToEnumMemberValue());
-    }
 }
