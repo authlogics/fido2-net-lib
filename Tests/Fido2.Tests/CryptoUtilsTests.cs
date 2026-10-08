@@ -120,14 +120,14 @@ public class CryptoUtilsTests
         using var pki = new TestPki();
 
         // The anchor is the intermediate; the root exists but nothing here has it
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [pki.Intermediate], FidoValidationMode.FidoConformance2024));
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf], [pki.Intermediate], FidoValidationMode.FidoConformance2024));
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [pki.Intermediate], FidoValidationMode.FidoConformance2024).Result);
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf], [pki.Intermediate], FidoValidationMode.FidoConformance2024).Result);
 
         // The anchor is the root, reached through the intermediate the authenticator supplied
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024));
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024).Result);
 
         // The anchor is the root, but the intermediate is missing so the chain cannot reach it
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf], [pki.Root], FidoValidationMode.FidoConformance2024));
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf], [pki.Root], FidoValidationMode.FidoConformance2024).Result);
     }
 
     [Fact]
@@ -137,8 +137,8 @@ public class CryptoUtilsTests
         using var other = new TestPki();
 
         // Metadata statements list one anchor per production batch; the chain need only reach one of them
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [other.Root, pki.Root], FidoValidationMode.FidoConformance2024));
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf], [other.Intermediate, pki.Intermediate], FidoValidationMode.FidoConformance2024));
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [other.Root, pki.Root], FidoValidationMode.FidoConformance2024).Result);
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.Leaf], [other.Intermediate, pki.Intermediate], FidoValidationMode.FidoConformance2024).Result);
     }
 
     [Fact]
@@ -147,12 +147,12 @@ public class CryptoUtilsTests
         using var pki = new TestPki();
 
         // Same subject name, subject key identifier and issuer as the real intermediate, but a different key
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf], [pki.IntermediateLookalike], FidoValidationMode.FidoConformance2024));
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.IntermediateLookalike], [pki.IntermediateLookalike], FidoValidationMode.FidoConformance2024));
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf], [pki.IntermediateLookalike], FidoValidationMode.FidoConformance2024).Result);
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.IntermediateLookalike], [pki.IntermediateLookalike], FidoValidationMode.FidoConformance2024).Result);
 
         // A declared anchor from an unrelated PKI
         using var other = new TestPki();
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [other.Root, other.Intermediate], FidoValidationMode.FidoConformance2024));
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.Leaf, pki.Intermediate], [other.Root, other.Intermediate], FidoValidationMode.FidoConformance2024).Result);
     }
 
     [Fact]
@@ -160,8 +160,8 @@ public class CryptoUtilsTests
     {
         using var pki = new TestPki();
 
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.ExpiredLeaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024));
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.ExpiredLeaf], [pki.Intermediate], FidoValidationMode.FidoConformance2024));
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.ExpiredLeaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024).Result);
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.ExpiredLeaf], [pki.Intermediate], FidoValidationMode.FidoConformance2024).Result);
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public class CryptoUtilsTests
     {
         using var pki = new TestPki();
 
-        Assert.Throws<ArgumentException>(() => CryptoUtils.ValidateTrustChain([], [pki.Root]));
+        Assert.Throws<ArgumentException>(() => CryptoUtils.ValidateTrustChain([], [pki.Root]).Result);
     }
 
     [Fact]
@@ -181,14 +181,14 @@ public class CryptoUtilsTests
         // The attestation certificate names the CRL served here; the intermediate has no distribution point at all
         var leaf = pki.IssueLeaf(crlServer.Serve(pki.EmptyCrl));
 
-        Assert.True(CryptoUtils.ValidateTrustChain([leaf, pki.Intermediate], [pki.Root]));
-        Assert.True(CryptoUtils.ValidateTrustChain([leaf], [pki.Intermediate]));
+        Assert.True(CryptoUtils.ValidateTrustChain([leaf, pki.Intermediate], [pki.Root]).Result);
+        Assert.True(CryptoUtils.ValidateTrustChain([leaf], [pki.Intermediate]).Result);
 
         // An unreachable distribution point leaves the status unknown, which is not good enough for the attestation certificate
         var unreachableLeaf = pki.IssueLeaf(crlServer.Reserve());
-        Assert.False(CryptoUtils.ValidateTrustChain([unreachableLeaf, pki.Intermediate], [pki.Root]));
-        Assert.False(CryptoUtils.ValidateTrustChain([unreachableLeaf], [pki.Intermediate]));
-        Assert.True(CryptoUtils.ValidateTrustChain([unreachableLeaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024));
+        Assert.False(CryptoUtils.ValidateTrustChain([unreachableLeaf, pki.Intermediate], [pki.Root]).Result);
+        Assert.False(CryptoUtils.ValidateTrustChain([unreachableLeaf], [pki.Intermediate]).Result);
+        Assert.True(CryptoUtils.ValidateTrustChain([unreachableLeaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024).Result);
     }
 
     [Fact]
@@ -204,12 +204,12 @@ public class CryptoUtilsTests
 
         // Whether the declared anchor is the root or the intermediate: the latter is where the platform's engine
         // used to skip revocation entirely, since the chain it builds stops short of a self-signed root
-        Assert.False(CryptoUtils.ValidateTrustChain([revokedLeaf, pki.Intermediate], [pki.Root]));
-        Assert.False(CryptoUtils.ValidateTrustChain([revokedLeaf], [pki.Intermediate]));
+        Assert.False(CryptoUtils.ValidateTrustChain([revokedLeaf, pki.Intermediate], [pki.Root]).Result);
+        Assert.False(CryptoUtils.ValidateTrustChain([revokedLeaf], [pki.Intermediate]).Result);
 
         // Revocation is not consulted in conformance mode, and the same CRL clears a leaf it does not list
-        Assert.True(CryptoUtils.ValidateTrustChain([revokedLeaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024));
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(url), pki.Intermediate], [pki.Root]));
+        Assert.True(CryptoUtils.ValidateTrustChain([revokedLeaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024).Result);
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(url), pki.Intermediate], [pki.Root]).Result);
     }
 
     [Fact]
@@ -221,19 +221,19 @@ public class CryptoUtilsTests
         // Signed in the intermediate's name with the look-alike's key: whoever controls the distribution point
         // cannot clear a certificate by serving a CRL of their own making
         var forgedLeaf = pki.IssueLeaf(crlServer.Serve(pki.BuildLookalikeCrl()));
-        Assert.False(CryptoUtils.ValidateTrustChain([forgedLeaf, pki.Intermediate], [pki.Root]));
+        Assert.False(CryptoUtils.ValidateTrustChain([forgedLeaf, pki.Intermediate], [pki.Root]).Result);
 
         // Genuinely signed, but by the root: the wrong CA for a certificate the intermediate issued
         var wrongIssuerLeaf = pki.IssueLeaf(crlServer.Serve(pki.BuildRootCrl()));
-        Assert.False(CryptoUtils.ValidateTrustChain([wrongIssuerLeaf, pki.Intermediate], [pki.Root]));
+        Assert.False(CryptoUtils.ValidateTrustChain([wrongIssuerLeaf, pki.Intermediate], [pki.Root]).Result);
 
         // Genuine, but past its next update: it may predate a revocation
         var staleLeaf = pki.IssueLeaf(crlServer.Serve(pki.BuildCrl(DateTimeOffset.UtcNow.AddDays(-1), null)));
-        Assert.False(CryptoUtils.ValidateTrustChain([staleLeaf, pki.Intermediate], [pki.Root]));
+        Assert.False(CryptoUtils.ValidateTrustChain([staleLeaf, pki.Intermediate], [pki.Root]).Result);
 
         // Not a CRL at all
         var garbageLeaf = pki.IssueLeaf(crlServer.Serve(pki.Leaf.RawData));
-        Assert.False(CryptoUtils.ValidateTrustChain([garbageLeaf, pki.Intermediate], [pki.Root]));
+        Assert.False(CryptoUtils.ValidateTrustChain([garbageLeaf, pki.Intermediate], [pki.Root]).Result);
     }
 
     [Fact]
@@ -245,18 +245,18 @@ public class CryptoUtilsTests
         string url = crlServer.Serve(pki.EmptyCrl);
 
         // Two certificates from the same CA name the same distribution point, as they would in practice
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(url), pki.Intermediate], [pki.Root]));
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(url), pki.Intermediate], [pki.Root]));
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(url), pki.Intermediate], [pki.Root]).Result);
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(url), pki.Intermediate], [pki.Root]).Result);
         Assert.Equal(1, crlServer.Requests(url));
 
         // A cached CRL is still verified against each certificate's issuer, so it cannot vouch for another CA's certificate
         using var other = new TestPki();
-        Assert.False(CryptoUtils.ValidateTrustChain([other.IssueLeaf(url), other.Intermediate], [other.Root]));
+        Assert.False(CryptoUtils.ValidateTrustChain([other.IssueLeaf(url), other.Intermediate], [other.Root]).Result);
         Assert.Equal(1, crlServer.Requests(url));
 
         // Conformance mode never fetches at all
         string untouched = crlServer.Serve(pki.EmptyCrl);
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(untouched), pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024));
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(untouched), pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024).Result);
         Assert.Equal(0, crlServer.Requests(untouched));
     }
 
@@ -268,8 +268,8 @@ public class CryptoUtilsTests
         // Nothing listens on port 1, so the fetch fails outright rather than with an HTTP status
         var leaf = pki.IssueLeaf("http://127.0.0.1:1/unreachable.crl");
 
-        Assert.False(CryptoUtils.ValidateTrustChain([leaf, pki.Intermediate], [pki.Root]));
-        Assert.True(CryptoUtils.ValidateTrustChain([leaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024));
+        Assert.False(CryptoUtils.ValidateTrustChain([leaf, pki.Intermediate], [pki.Root]).Result);
+        Assert.True(CryptoUtils.ValidateTrustChain([leaf, pki.Intermediate], [pki.Root], FidoValidationMode.FidoConformance2024).Result);
     }
 
     [Fact]
@@ -281,11 +281,11 @@ public class CryptoUtilsTests
         // One byte over the bound: refused on the declared Content-Length, and refused again while streaming when
         // the server declares no length at all
         string declared = crlServer.Serve(new byte[32 * 1024 * 1024 + 1]);
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(declared), pki.Intermediate], [pki.Root]));
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(declared), pki.Intermediate], [pki.Root]).Result);
         Assert.Equal(1, crlServer.Requests(declared));
 
         string chunked = CrlServer.ServeChunkedOnce(32 * 1024 * 1024 + 1);
-        Assert.False(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(chunked), pki.Intermediate], [pki.Root]));
+        Assert.False(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(chunked), pki.Intermediate], [pki.Root]).Result);
     }
 
     [Fact]
@@ -296,14 +296,14 @@ public class CryptoUtilsTests
 
         // 65 distinct distribution points: the 65th insertion empties the cache, so the first is fetched again afterwards
         string first = crlServer.Serve(pki.EmptyCrl);
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(first), pki.Intermediate], [pki.Root]));
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(first), pki.Intermediate], [pki.Root]).Result);
 
         for (int i = 0; i < 64; i++)
         {
-            Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(crlServer.Serve(pki.EmptyCrl)), pki.Intermediate], [pki.Root]));
+            Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(crlServer.Serve(pki.EmptyCrl)), pki.Intermediate], [pki.Root]).Result);
         }
 
-        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(first), pki.Intermediate], [pki.Root]));
+        Assert.True(CryptoUtils.ValidateTrustChain([pki.IssueLeaf(first), pki.Intermediate], [pki.Root]).Result);
         Assert.Equal(2, crlServer.Requests(first));
     }
 
@@ -551,8 +551,8 @@ public class CryptoUtilsTests
         using var attestationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var attestationCert = trap.IssueFromAbsentIssuer(new CertificateRequest("CN=Attestation", attestationKey, HashAlgorithmName.SHA256));
 
-        Assert.False(CryptoUtils.ValidateTrustChain([attestationCert], [anchor]));
-        Assert.False(CryptoUtils.ValidateTrustChain([attestationCert], [anchor], FidoValidationMode.FidoConformance2024));
+        Assert.False(CryptoUtils.ValidateTrustChain([attestationCert], [anchor]).Result);
+        Assert.False(CryptoUtils.ValidateTrustChain([attestationCert], [anchor], FidoValidationMode.FidoConformance2024).Result);
         Assert.Equal(0, trap.CountRequests());
     }
 
