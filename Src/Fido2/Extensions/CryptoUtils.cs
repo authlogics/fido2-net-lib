@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Formats.Asn1;
 using System.IO;
+using System.Text;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -113,12 +114,12 @@ public static class CryptoUtils
         X509Certificate2 attestationCert = trustPath[0];
 
         // The anchor may be the attestation certificate itself, in which case nothing else in x5c matters.
-        builder.Append($" Checking thumbprint in cert: {cert.Thumbprint} against trust path thumbprint: {trustPath[0].Thumbprint}.");
+        builder.Append($" Checking RootCerts against AttestaionCert with thumbprint: {attestationCert.Thumbprint}.");
 
         if (IsDeclaredTrustAnchor(attestationCert, attestationRootCertificates))
         {
             builder.Append(" Found matching thumbprint. Returning true.");
-            return true;
+            return (true, builder.ToString());
         }
 
         using var chain = new X509Chain();
@@ -157,7 +158,7 @@ public static class CryptoUtils
             builder.Append($" Chain did not build successfully.");
             LastChainStatus = chain.ChainStatus.Select(s => s.Status.ToString()).ToArray();
             LastChainStatusInformation = chain.ChainStatus.Select(s => s.StatusInformation).ToArray();
-            return false;
+            return (false, builder.ToString());
         }
 
         // Every link in the chain now verifies. The attestation certificate is trusted if a declared anchor sits
@@ -176,7 +177,7 @@ public static class CryptoUtils
         if (!anchored)
         {
             builder.Append($" Chain was built successfully but no matching thumbprints were found.");
-            return false;
+            return (false, builder.ToString());
         }
 
         builder.Append($" Found matching thumbprints in chain.");
@@ -185,12 +186,12 @@ public static class CryptoUtils
         if (validationMode == FidoValidationMode.FidoConformance2024)
         {
             builder.Append($" In FidoConformance2024 validation mode, skipping Revocation Status Checks.");
-            return true;
+            return (true, builder.ToString());
         }
 
         // The engine established that the second element issued the attestation certificate, so that is who must
         // have signed its CRL.
-        return HasClearRevocationStatus(attestationCert, chain.ChainElements[1].Certificate);
+        return (HasClearRevocationStatus(attestationCert, chain.ChainElements[1].Certificate), builder.ToString());
     }
 
     // Attestation CAs issue small CRLs; this is far above any real one, and keeps a misbehaving distribution point
