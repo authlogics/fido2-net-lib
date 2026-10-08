@@ -1,6 +1,8 @@
 ﻿#nullable disable
 
 using System.Runtime.Serialization;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json.Serialization;
 
 namespace Fido2NetLib;
 
@@ -35,12 +37,28 @@ public class Fido2Configuration
     /// <summary>
     /// The effective domain of the RP. Should be unique and will be used as the identity for the RP.
     /// </summary>
-    public string ServerDomain { get; set; }
+    public string RPID { get; set; }
 
     /// <summary>
     /// A human-friendly name of the RP.
     /// </summary>
-    public string ServerName { get; set; }
+    public string RPName { get; set; }
+
+    /// <inheritdoc cref="RPID"/>
+    [Obsolete("Use RPID instead. This property will be removed in a future major version.")]
+    public string ServerDomain
+    {
+        get => RPID;
+        set => RPID = value;
+    }
+
+    /// <inheritdoc cref="RPName"/>
+    [Obsolete("Use RPName instead. This property will be removed in a future major version.")]
+    public string ServerName
+    {
+        get => RPName;
+        set => RPName = value;
+    }
 
     /// <summary>
     /// A serialized URL which resolves to an image associated with the entity. For example, this could be a user’s avatar or a Relying Party's logo. This URL MUST be an a priori authenticated URL. Authenticators MUST accept and store a 128-byte minimum length for an icon member’s value. Authenticators MAY ignore an icon member’s value if its length is greater than 128 bytes. The URL’s scheme MAY be "data" to avoid fetches of the URL, at the cost of needing more storage.
@@ -88,6 +106,25 @@ public class Fido2Configuration
     public string MDSCacheDirPath { get; set; }
 
     /// <summary>
+    /// The trust anchor used to validate the certificate chain of the <c>apple</c> anonymous attestation format.
+    /// Apple platform authenticators are not in the FIDO Metadata Service, so their chain is validated against
+    /// this root rather than metadata. Defaults to Apple's published WebAuthn root when left <see langword="null"/>;
+    /// override it only to pin a different root (for example in tests).
+    /// </summary>
+    [JsonIgnore]
+    public X509Certificate2 AppleWebAuthnRootCertificate { get; set; }
+
+    /// <summary>
+    /// The trust anchor used to validate the certificate chain of the <c>android-safetynet</c> attestation
+    /// format. Google's SafetyNet root is not in the FIDO Metadata Service, so its chain is validated against
+    /// this root rather than metadata. Defaults to Google Trust Services root R1 when left <see langword="null"/>;
+    /// override it only to pin a different root (for example in tests). Note that <c>android-safetynet</c> is
+    /// deprecated.
+    /// </summary>
+    [JsonIgnore]
+    public X509Certificate2 AndroidSafetyNetRootCertificate { get; set; }
+
+    /// <summary>
     /// List of metadata statuses for an authenticator that should cause attestations to be rejected.
     /// </summary>
     public AuthenticatorStatus[] UndesiredAuthenticatorMetadataStatuses { get; set; } =
@@ -109,23 +146,37 @@ public class Fido2Configuration
     /// </summary>
     public CredentialBackupPolicy BackedUpCredentialPolicy { get; set; } = CredentialBackupPolicy.Allowed;
 
+#if NET9_0_OR_GREATER
+    [JsonConverter(typeof(JsonStringEnumConverter<CredentialBackupPolicy>))]
+#else
+    [JsonConverter(typeof(FidoEnumConverter<CredentialBackupPolicy>))]
+#endif
     public enum CredentialBackupPolicy
     {
         /// <summary>
         /// This value indicates that the Relying Party requires backup eligible or backed up credentials.
         /// </summary>
+#if NET9_0_OR_GREATER
+        [JsonStringEnumMemberName("required")]
+#endif
         [EnumMember(Value = "required")]
         Required,
 
         /// <summary>
         /// This value indicates that the Relying Party allows backup eligible or backed up credentials.
         /// </summary>
+#if NET9_0_OR_GREATER
+        [JsonStringEnumMemberName("allowed")]
+#endif
         [EnumMember(Value = "allowed")]
         Allowed,
 
         /// <summary>
         /// This value indicates that the Relying Party does not allow backup eligible or backed up credentials.
         /// </summary>
+#if NET9_0_OR_GREATER
+        [JsonStringEnumMemberName("disallowed")]
+#endif
         [EnumMember(Value = "disallowed")]
         Disallowed
     }

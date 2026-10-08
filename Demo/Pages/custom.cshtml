@@ -12,7 +12,7 @@
             <p>Note: When we say passwordless, what we mean is that no password is sent over the internet or stored in a database. Password, PINs or Biometrics might be used by the authenticator on the client</p>
             <p>This demo supports authenticators using both classic RSA and ECC algorithms as well as PQC algorithms ML-DSA-44, ML-DSA-65 and ML-DSA-87. It runs within a Linux container that has PQC support via OpenSSL 3.5</p>
         </div>
-        <div class="notification is-danger" style="display:none">
+        <div class="notification is-danger" id="notSupportedWarning" style="display:none">
             Please note: Your browser does not seem to support WebAuthn yet. <a href="https://caniuse.com/#search=webauthn" target="_blank">Supported browsers</a>
         </div>
 
@@ -73,10 +73,19 @@
         </div>
 
         <partial name="_options.cshtml" />
-        @await Html.PartialAsync("_options.cshtml")
 
+        <div class="section">
+            <div class="container">
+                <div class="content">
+                    <p>
+                        Read the source code for this demo here: <a href="@Url.ToGithub("Demo/wwwroot/js/custom.register.js")">custom.register.js</a> and <a href="@Url.ToGithub("Demo/wwwroot/js/custom.login.js")">custom.login.js</a> &mdash; these set the options that make this scenario what it is. The ceremony they run is shared by every scenario and lives in <a href="@Url.ToGithub("Demo/wwwroot/js/webauthn.js")">webauthn.js</a>.
+                    </p>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
+<script src="~/js/webauthn.js"></script>
 <script src="~/js/custom.register.js"></script>
 <script src="~/js/custom.login.js"></script>

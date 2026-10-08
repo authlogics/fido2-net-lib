@@ -16,7 +16,7 @@
   
   <!-- Global Variables -->
   <PropertyGroup>
-    <SupportedTargetFrameworks>net10.0</SupportedTargetFrameworks>
+    <SupportedTargetFrameworks>net8.0;net10.0</SupportedTargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- Don't fail restore on NuGet audit findings; track & fix separately -->

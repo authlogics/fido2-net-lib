@@ -67,7 +67,7 @@ public sealed class CredentialCreateOptions
 
 #nullable enable
 
-    private IReadOnlyList<PublicKeyCredentialHint> _hints = Array.Empty<PublicKeyCredentialHint>();
+    private IReadOnlyList<PublicKeyCredentialHint> _hints = [];
 
     /// <summary>
     /// Guides the user agent in interacting with the user. This OPTIONAL member contains zero or more elements from <see cref="PublicKeyCredentialHint" />.
@@ -129,10 +129,13 @@ public sealed class CredentialCreateOptions
         IReadOnlyList<PubKeyCredParam> pubKeyCredParams)
 
     {
+        if (user.Id is null || user.Id.Length is < 1 or > 64)
+            throw new ArgumentException("User handle (user.Id) must be between 1 and 64 bytes", nameof(user));
+
         return new CredentialCreateOptions
         {
             Challenge = challenge,
-            Rp = new PublicKeyCredentialRpEntity(config.ServerDomain, config.ServerName, config.ServerIcon),
+            Rp = new PublicKeyCredentialRpEntity(config.RPID, config.RPName, config.ServerIcon),
             Timeout = config.Timeout,
             User = user,
             PubKeyCredParams = pubKeyCredParams,
@@ -297,7 +300,14 @@ public class AuthenticatorSelection
         set
         {
             _requireResidentKey = value;
-            _residentKey = value ? ResidentKeyRequirement.Required : ResidentKeyRequirement.Discouraged;
+            if (value)
+            {
+                _residentKey = ResidentKeyRequirement.Required;
+            }
+            else if (_residentKey is not ResidentKeyRequirement.Preferred)
+            {
+                _residentKey = ResidentKeyRequirement.Discouraged;
+            }
         }
     }
 
