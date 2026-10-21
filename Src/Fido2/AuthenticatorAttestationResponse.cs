@@ -260,7 +260,7 @@ public sealed class AuthenticatorAttestationResponse : AuthenticatorResponse
             User = originalOptions.User,
             AttestationFormat = AttestationObject.Fmt,
             AttestationType = attType.Value,
-            AaGuid = authData.AttestedCredentialData.AaGuid
+            AaGuid = authData.AttestedCredentialData.AaGuid,
             AttestationChainValidationSkipped = chainValidationSkipped
         };
     }

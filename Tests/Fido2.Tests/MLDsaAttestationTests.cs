@@ -1,5 +1,6 @@
 ﻿#pragma warning disable SYSLIB5006 // ML-DSA is experimental in .NET 10
 
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -146,8 +147,8 @@ public class MLDsaAttestationCertificateTests
 
     private static readonly Fido2Configuration _alpha8Config = new()
     {
-        ServerDomain = "localhost",
-        ServerName = "FIDO2 Test",
+        RPID = "localhost",
+        RPName = "FIDO2 Test",
         Origins = new HashSet<string> { "https://localhost:5001" },
     };
 
@@ -320,7 +321,7 @@ public class MLDsaAttestationCertificateTests
             return new AuthenticatorAttestationRawResponse
             {
                 Type = PublicKeyCredentialType.PublicKey,
-                Id = Convert.ToBase64String(_credentialId),
+                Id = Base64Url.EncodeToString(_credentialId),
                 RawId = _credentialId,
                 Response = new AuthenticatorAttestationRawResponse.AttestationResponse
                 {
@@ -356,8 +357,8 @@ public class MLDsaAttestationCertificateTests
 
             var lib = new Fido2(new Fido2Configuration
             {
-                ServerDomain = Rp,
-                ServerName = "FIDO2 Test",
+                RPID = Rp,
+                RPName = "FIDO2 Test",
                 Origins = new HashSet<string> { Origin },
             });
 

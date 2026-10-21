@@ -30,8 +30,8 @@ public class AttestationTrustPolicyTests
 
     private static Fido2Configuration CreateConfig(params AttestationTrustPolicy[] policies) => new()
     {
-        ServerDomain = "localhost",
-        ServerName = "FIDO2 Test",
+        RPID = "localhost",
+        RPName = "FIDO2 Test",
         Origins = new HashSet<string> { "https://localhost:5001" },
         AttestationTrustPolicies = policies,
     };
