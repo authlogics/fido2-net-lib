@@ -146,8 +146,8 @@ public class MLDsaAttestationCertificateTests
 
     private static readonly Fido2Configuration _alpha8Config = new()
     {
-        ServerDomain = "localhost",
-        ServerName = "FIDO2 Test",
+        RPID = "localhost",
+        RPName = "FIDO2 Test",
         Origins = new HashSet<string> { "https://localhost:5001" },
     };
 
@@ -212,7 +212,7 @@ public class MLDsaAttestationCertificateTests
             await metadataService.InitializeAsync();
 
             var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => response.VerifyAsync(options, _alpha8Config, (x, ct) => Task.FromResult(true), metadataService, requestTokenBindingId: null, CancellationToken.None));
-            Assert.Equal(Fido2ErrorMessages.InvalidCertificateChainFull, ex.Message);
+            Assert.Equal(Fido2ErrorMessages.InvalidCertificateChain, ex.Message);
         }
         finally
         {
@@ -320,7 +320,7 @@ public class MLDsaAttestationCertificateTests
             return new AuthenticatorAttestationRawResponse
             {
                 Type = PublicKeyCredentialType.PublicKey,
-                Id = Convert.ToBase64String(_credentialId),
+                Id = System.Buffers.Text.Base64Url.EncodeToString(_credentialId),
                 RawId = _credentialId,
                 Response = new AuthenticatorAttestationRawResponse.AttestationResponse
                 {
@@ -356,8 +356,8 @@ public class MLDsaAttestationCertificateTests
 
             var lib = new Fido2(new Fido2Configuration
             {
-                ServerDomain = Rp,
-                ServerName = "FIDO2 Test",
+                RPID = Rp,
+                RPName = "FIDO2 Test",
                 Origins = new HashSet<string> { Origin },
             });
 

@@ -30,8 +30,8 @@ public class AttestationTrustPolicyTests
 
     private static Fido2Configuration CreateConfig(params AttestationTrustPolicy[] policies) => new()
     {
-        ServerDomain = "localhost",
-        ServerName = "FIDO2 Test",
+        RPID = "localhost",
+        RPName = "FIDO2 Test",
         Origins = new HashSet<string> { "https://localhost:5001" },
         AttestationTrustPolicies = policies,
     };
@@ -55,7 +55,7 @@ public class AttestationTrustPolicyTests
         var metadata = await Alpha8MetadataServiceAsync();
 
         var ex = await Assert.ThrowsAsync<Fido2VerificationException>(() => Verify(response, options, CreateConfig(), metadata));
-        Assert.Equal(Fido2ErrorMessages.InvalidCertificateChainFull, ex.Message);
+        Assert.Equal(Fido2ErrorMessages.InvalidCertificateChain, ex.Message);
     }
 
     [Fact]

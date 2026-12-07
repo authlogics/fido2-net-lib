@@ -14,6 +14,9 @@ public sealed class CredentialPublicKey
 {
     internal readonly COSE.KeyType _type;
     internal readonly COSE.Algorithm _alg;
+
+    /// <summary>The COSE algorithm of this credential public key.</summary>
+    public COSE.Algorithm Alg => _alg;
     internal readonly CborMap _cpk;
     internal readonly ECDsa? _ecdsa;
     internal readonly RSA? _rsa;

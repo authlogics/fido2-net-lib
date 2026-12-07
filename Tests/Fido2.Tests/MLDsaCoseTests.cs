@@ -376,8 +376,8 @@ public class MLDsaEndToEndTests
 
         var lib = new Fido2(new Fido2Configuration
         {
-            ServerDomain = rp,
-            ServerName = rp,
+            RPID = rp,
+            RPName = rp,
             Origins = new HashSet<string> { rp },
         });
 
